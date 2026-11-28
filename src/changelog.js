@@ -3,6 +3,14 @@
 // Shown in the "What's new" popup after an update. Newest first.
 module.exports = [
   {
+    version: '0.4.5',
+    notes: [
+      'New 🔔 button in the toolbar. It shows how many notifications you haven\'t read yet.',
+      'Click it for a list of your notifications with two tabs: Unread for new ones, and Read for everything from the last 72 hours.',
+      'Click a notification to jump to that tab, or click ✓ to mark it read. "Mark all as read" and "Clear history" are at the top.',
+    ],
+  },
+  {
     version: '0.4.4',
     notes: [
       'Desktop notification when a character dies on a hunt.',
