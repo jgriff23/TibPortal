@@ -4,6 +4,7 @@ const path = require('path');
 const {
   app,
   BaseWindow,
+  BrowserWindow,
   WebContentsView,
   View,
   ipcMain,
@@ -20,6 +21,7 @@ const {
   ProfileStore, partitionFor, gridLayout, resizePanes, clampZoom, SHAPES, COLORS, MAX_PROFILES,
 } = require('./profiles');
 const { notesBetween, shouldShowWhatsNew } = require('./whatsnew');
+const { Inbox } = require('./inbox');
 
 // The game URL. TIBPORTAL_URL lets us point at a local page while testing.
 const GAME_URL = process.env.TIBPORTAL_URL || 'https://play.tibidle.com/';
@@ -33,6 +35,9 @@ const ICON = path.join(__dirname, '..', 'build', 'icon.png');
 
 let win = null;
 let updates = null; // set once the app is ready
+let inbox = null; // notification history behind the bell
+let inboxWin = null; // its floating window
+let inboxHiddenAt = 0;
 let toolbar = null;
 let frame = null; // accent outline behind the active grid cell
 let store = null;
@@ -167,15 +172,37 @@ function flagAttention(id, detail) {
   const now = Date.now();
   if (now - (lastNotified.get(id) || 0) < NOTIFY_COOLDOWN_MS) return;
   lastNotified.set(id, now);
-  if (Notification.isSupported()) {
-    const n = new Notification({ title: `TibPortal: ${profile.name}`, body: String(detail || 'Something changed'), silent: false });
-    n.on('click', () => {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-      activate(id);
-    });
-    n.show();
-  }
+  const title = `TibPortal: ${profile.name}`;
+  const body = String(detail || 'Something changed');
+  const item = recordAlert(profile, 'activity', title, body);
+  showDesktopNotification(id, item, title, body);
+}
+
+// Save an alert to the bell's history and refresh the unread count.
+function recordAlert(profile, kind, title, body) {
+  const item = inbox.add({ profileId: profile.id, profileName: profile.name, kind, title, body });
+  sendState();
+  sendInbox();
+  return item;
+}
+
+function showDesktopNotification(id, item, title, body) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: false });
+  n.on('click', () => {
+    if (item) inbox.markRead(item.id);
+    focusProfile(id);
+    sendState();
+    sendInbox();
+  });
+  n.show();
+}
+
+function focusProfile(id) {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (id && store.get(id)) activate(id);
 }
 
 // The game showed its end-of-hunt summary: the character died, or the hunt
@@ -200,21 +227,82 @@ function onGameEvent(id, event) {
 
   if (!win.isFocused()) win.flashFrame(true);
   lastNotified.set(id, now); // keep the generic title/sound alert from doubling up
-  if (!Notification.isSupported()) return;
   const text = String(event.text || '').slice(0, 120);
   const where = String(event.where || '').slice(0, 120);
-  const n = new Notification({
-    title: kind === 'death' ? `☠ ${profile.name} died` : `${profile.name} is idle`,
-    body: [text || (kind === 'death' ? 'Your character died.' : 'The hunt has ended.'), where]
-      .filter(Boolean).join(' · '),
-    silent: false,
+  const title = kind === 'death' ? `☠ ${profile.name} died` : `${profile.name} is idle`;
+  const body = [text || (kind === 'death' ? 'Your character died.' : 'The hunt has ended.'), where]
+    .filter(Boolean).join(' · ');
+  const item = recordAlert(profile, kind, title, body);
+  showDesktopNotification(id, item, title, body);
+}
+
+// ---- Notification center (the 🔔 button) ----
+
+function inboxData() {
+  const colors = {};
+  for (const p of store.list()) if (p.color) colors[p.id] = p.color;
+  return { ...inbox.snapshot(), colors };
+}
+
+function sendInbox() {
+  if (inboxWin && !inboxWin.isDestroyed()) inboxWin.webContents.send('inbox', inboxData());
+}
+
+const INBOX_SIZE = { width: 380, height: 480 };
+
+function createInboxWindow() {
+  inboxWin = new BrowserWindow({
+    ...INBOX_SIZE,
+    parent: win,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    backgroundColor: '#1b1e24',
+    title: 'Notifications',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
   });
-  n.on('click', () => {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-    activate(id);
-  });
-  n.show();
+  inboxWin.loadFile(path.join(__dirname, 'ui', 'inbox.html'));
+  inboxWin.webContents.on('did-finish-load', sendInbox);
+  // It's a pop-up: clicking anywhere else closes it.
+  inboxWin.on('blur', () => hideInbox());
+  inboxWin.on('closed', () => { inboxWin = null; });
+}
+
+function hideInbox() {
+  if (inboxWin && !inboxWin.isDestroyed() && inboxWin.isVisible()) {
+    inboxWin.hide();
+    inboxHiddenAt = Date.now();
+  }
+}
+
+function toggleInbox(rect) {
+  if (!win) return;
+  if (!inboxWin || inboxWin.isDestroyed()) createInboxWindow();
+  if (inboxWin.isVisible()) return hideInbox();
+  // Clicking the bell while it's open first blurs (and hides) it: don't reopen.
+  if (Date.now() - inboxHiddenAt < 300) return;
+
+  const content = win.getContentBounds();
+  const r = rect && typeof rect === 'object' ? rect : {};
+  const right = Number.isFinite(r.right) ? r.right : content.width - 8;
+  const bottom = Number.isFinite(r.bottom) ? r.bottom : TOOLBAR_HEIGHT;
+  const area = screen.getDisplayMatching(content).workArea;
+  const x = Math.round(Math.min(Math.max(content.x + right - INBOX_SIZE.width, area.x), area.x + area.width - INBOX_SIZE.width));
+  const y = Math.round(Math.min(content.y + bottom + 4, area.y + area.height - INBOX_SIZE.height));
+  inboxWin.setBounds({ x, y, ...INBOX_SIZE });
+  sendInbox();
+  inboxWin.webContents.send('inbox:shown');
+  inboxWin.show();
+  inboxWin.focus();
 }
 
 function clearAttentionInView() {
@@ -845,6 +933,7 @@ function sendState() {
     hiddenInGrid: store.view.hiddenInGrid,
     layouts: store.listLayouts(),
     max: MAX_PROFILES,
+    unread: inbox ? inbox.unreadCount() : 0,
   };
   toolbar.webContents.send('state', state);
   if (placeholder && !placeholder.webContents.isDestroyed()) placeholder.webContents.send('state', state);
@@ -868,6 +957,22 @@ function registerIpc() {
   ipcMain.handle('profiles:add', () => addProfile());
 
   ipcMain.handle('toolbar:focus', () => toolbar.webContents.focus());
+
+  ipcMain.handle('inbox:toggle', (_e, rect) => toggleInbox(rect));
+  ipcMain.handle('inbox:get', () => inboxData());
+  ipcMain.handle('inbox:close', () => hideInbox());
+  const inboxChanged = () => { sendState(); sendInbox(); };
+  ipcMain.handle('inbox:read', (_e, id) => { inbox.markRead(String(id)); inboxChanged(); });
+  ipcMain.handle('inbox:readAll', () => { inbox.markAllRead(); inboxChanged(); });
+  ipcMain.handle('inbox:clearRead', () => { inbox.clearRead(); inboxChanged(); });
+  ipcMain.handle('inbox:open', (_e, id) => {
+    const item = inbox.get(String(id));
+    if (!item) return;
+    inbox.markRead(item.id);
+    hideInbox();
+    focusProfile(item.profileId);
+    inboxChanged();
+  });
 
   ipcMain.handle('profiles:rename', (_e, id, name) => {
     const profile = store.rename(id, name);
@@ -988,6 +1093,9 @@ if (process.platform === 'win32') app.setAppUserModelId('com.tibportal.app');
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   store = new ProfileStore(path.join(app.getPath('userData'), 'profiles.json'));
+  inbox = new Inbox(path.join(app.getPath('userData'), 'notifications.json'));
+  // Drop alerts as they pass 72 hours, even while the app stays open.
+  setInterval(() => { if (inbox.prune()) { inbox.save(); sendState(); sendInbox(); } }, 10 * 60 * 1000);
   if (store.list().length === 0) store.add('Main');
   registerIpc();
   createWindow();

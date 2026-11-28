@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Notifications</title>
+  <link rel="stylesheet" href="inbox.css">
+</head>
+<body>
+  <header>
+    <div class="tabs" role="tablist">
+      <button id="tab-unread" class="tab on" role="tab">Unread <span id="count-unread" class="count"></span></button>
+      <button id="tab-read" class="tab" role="tab">Read</button>
+    </div>
+    <button id="action" class="action"></button>
+  </header>
+  <ul id="list" class="list"></ul>
+  <div id="empty" class="empty"></div>
+  <script src="inbox.js"></script>
+</body>
+</html>

@@ -25,4 +25,14 @@ contextBridge.exposeInMainWorld('portal', {
   onDivider: (cb) => ipcRenderer.on('divider', (_e, d) => cb(d)),
   divider: (phase, data) => ipcRenderer.send('divider', phase, data),
   onRename: (cb) => ipcRenderer.on('rename', (_e, id) => cb(id)),
+  // Notification center
+  toggleInbox: (rect) => ipcRenderer.invoke('inbox:toggle', rect),
+  inboxGet: () => ipcRenderer.invoke('inbox:get'),
+  inboxRead: (id) => ipcRenderer.invoke('inbox:read', id),
+  inboxReadAll: () => ipcRenderer.invoke('inbox:readAll'),
+  inboxClearRead: () => ipcRenderer.invoke('inbox:clearRead'),
+  inboxOpen: (id) => ipcRenderer.invoke('inbox:open', id),
+  inboxClose: () => ipcRenderer.invoke('inbox:close'),
+  onInbox: (cb) => ipcRenderer.on('inbox', (_e, data) => cb(data)),
+  onInboxShown: (cb) => ipcRenderer.on('inbox:shown', () => cb()),
 });

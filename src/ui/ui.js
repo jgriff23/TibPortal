@@ -6,6 +6,8 @@ let state = { profiles: [], activeId: null, mode: 'tabs', hiddenInGrid: [], max:
 const modeTabs = document.getElementById('mode-tabs');
 const modeGrid = document.getElementById('mode-grid');
 const pinBtn = document.getElementById('pin');
+const bellBtn = document.getElementById('bell');
+const bellCount = document.getElementById('bell-count');
 let editingId = null;
 let dragId = null;
 let renameStartedAt = 0;
@@ -152,6 +154,10 @@ function render() {
     tabsEl.append(tab);
   });
 
+  const unread = state.unread || 0;
+  bellCount.textContent = unread ? (unread > 99 ? '99+' : String(unread)) : '';
+  bellBtn.classList.toggle('on', unread > 0);
+  bellBtn.title = unread ? `Notifications (${unread} unread)` : 'Notifications';
   pinBtn.classList.toggle('on', !!state.alwaysOnTop);
   pinBtn.title = state.alwaysOnTop ? 'Stop keeping window on top' : 'Keep window on top';
   addBtn.disabled = state.profiles.length >= state.max;
@@ -170,6 +176,10 @@ modeTabs.addEventListener('click', () => window.portal.setMode('tabs'));
 modeGrid.addEventListener('click', () => window.portal.setMode('grid'));
 
 pinBtn.addEventListener('click', () => window.portal.toggleAlwaysOnTop());
+bellBtn.addEventListener('click', () => {
+  const r = bellBtn.getBoundingClientRect();
+  window.portal.toggleInbox({ left: r.left, right: r.right, bottom: r.bottom });
+});
 document.getElementById('layout').addEventListener('click', () => window.portal.layoutMenu());
 document.getElementById('more').addEventListener('click', () => window.portal.appMenu());
 
